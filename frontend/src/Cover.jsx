@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Link, Paper, TextField, Typography } from "@mui/material";
 import { api, saveSession } from "./api.js";
 import { BUTTON, NAVY, NAVY_SOFT, PAGE, StoltMark, StoltWordmark } from "./brand.jsx";
@@ -7,10 +7,11 @@ import UserMenu from "./UserMenu.jsx";
 
 export default function Cover({ onLogin }) {
   const { t } = useLang();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const auto = new URLSearchParams(window.location.search).get("auto") === "1";
+  const [email, setEmail] = useState(auto ? "admin@ssf.demo" : "");
+  const [password, setPassword] = useState(auto ? "Demo1234!" : "");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(auto);
   const [requestOpen, setRequestOpen] = useState(false);
   const [reqName, setReqName] = useState("");
   const [reqEmail, setReqEmail] = useState("");
@@ -35,6 +36,31 @@ export default function Cover({ onLogin }) {
       setBusy(false);
     }
   }
+
+  useEffect(() => {
+    if (!auto) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await api("/auth/login", {
+          method: "POST",
+          body: JSON.stringify({ email: "admin@ssf.demo", password: "Demo1234!" }),
+        });
+        if (cancelled) return;
+        saveSession(data.token, data.user);
+        window.history.replaceState(null, "", "/");
+        onLogin(data.user);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message);
+          setBusy(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [auto, onLogin]);
 
   async function sendRequest(e) {
     e.preventDefault();
