@@ -42,7 +42,10 @@ export function enrich(row, today, warningDays) {
 
 export function applyFilters(rows, q = {}) {
   return rows.filter((r) => {
-    if (q.warehouse && r.warehouse !== q.warehouse) return false;
+    if (q.warehouse) {
+      const wanted = new Set(String(q.warehouse).split(",").map((s) => s.trim()).filter(Boolean));
+      if (wanted.size && !wanted.has(r.warehouse)) return false;
+    }
     if (q.product_no) {
       const n = q.product_no.toLowerCase();
       if (!`${r.product_no} ${r.product_description}`.toLowerCase().includes(n)) return false;

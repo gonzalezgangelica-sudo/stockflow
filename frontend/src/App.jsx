@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Children, cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   AppBar,
@@ -6,7 +6,6 @@ import {
   Button,
   Chip,
   CircularProgress,
-  Container,
   CssBaseline,
   Drawer,
   FormControl,
@@ -24,6 +23,8 @@ import {
   TableCell,
   TableHead,
   TableRow,
+  Tab,
+  Tabs,
   TextField,
   ToggleButton,
   ToggleButtonGroup,
@@ -37,9 +38,12 @@ import { NAVY, StoltMark } from "./brand.jsx";
 import { useLang } from "./i18n.jsx";
 import UserMenu from "./UserMenu.jsx";
 
+const ScreenFilterContext = createContext({ text: "", boxes: "", kg: "" });
+
 const VIEW_IDS = [
   "dashboard",
   "vivo",
+  "segunda",
   "historico",
   "evolucion",
   "caducidades",
@@ -64,6 +68,7 @@ function Kpis({ summary }) {
     [t("kpi_near"), fmt(st["Proximo a caducar"]?.kg || 0)],
     [t("kpi_watch"), fmt(st["En seguimiento"]?.kg || 0)],
     [t("kpi_ok"), fmt(st.Correcto?.kg || 0)],
+    [t("kpi_nodate"), fmt(st["Sin fecha"]?.kg || 0)],
   ];
   return (
     <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))", gap: 1.5, mb: 2 }}>
@@ -79,20 +84,113 @@ function Kpis({ summary }) {
   );
 }
 
+function nodeText(node) {
+  if (node == null || node === false || node === true) return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(nodeText).join(" ");
+  if (isValidElement(node)) {
+    const label = node.props?.label;
+    const fromLabel = label == null ? "" : nodeText(label);
+    return `${fromLabel} ${nodeText(node.props?.children)}`.trim();
+  }
+  return "";
+}
+
+function columnMatches(text, query) {
+  const q = String(query || "").trim().toLowerCase();
+  if (!q) return true;
+  const hay = String(text || "").toLowerCase();
+  if (hay.includes(q)) return true;
+  const digits = q.replace(/\s/g, "").replace(/\./g, "").replace(",", ".");
+  if (digits && /^[\d.]+$/.test(digits)) {
+    return hay.replace(/\s/g, "").replace(/\./g, "").replace(",", ".").includes(digits);
+  }
+  return false;
+}
+
+function centerRow(row) {
+  if (!isValidElement(row)) return row;
+  const cells = Children.map(row.props.children, (cell) => {
+    if (!isValidElement(cell)) return cell;
+    const prev = cell.props.sx;
+    const center = { textAlign: "center", "& .MuiTypography-root": { textAlign: "center" } };
+    const sx = Array.isArray(prev) ? [...prev, center] : { ...(prev || {}), ...center };
+    return cloneElement(cell, { align: "center", sx });
+  });
+  return cloneElement(row, {}, cells);
+}
+
+function headerIndexes(headers, pattern) {
+  return headers.map((header, index) => (pattern.test(String(header || "")) ? index : -1)).filter((index) => index >= 0);
+}
+
 function DataTable({ headers, rows, maxHeight = 460 }) {
+  const { t } = useLang();
+  const screen = useContext(ScreenFilterContext);
+  const [filters, setFilters] = useState([]);
+  const list = useMemo(() => Children.toArray(rows).filter((row) => isValidElement(row)), [rows]);
+  const boxColumns = useMemo(() => headerIndexes(headers, /caja/i), [headers]);
+  const kgColumns = useMemo(() => headerIndexes(headers, /kg|kilo/i), [headers]);
+  const visible = useMemo(
+    () =>
+      list.filter((row) => {
+        const texts = Children.toArray(row.props.children).map(nodeText);
+        if (!headers.every((header, i) => !header || columnMatches(texts[i], filters[i]))) return false;
+        if (screen.text && !columnMatches(texts.join(" "), screen.text)) return false;
+        if (screen.boxes && boxColumns.length && !boxColumns.some((i) => columnMatches(texts[i], screen.boxes))) return false;
+        if (screen.kg && kgColumns.length && !kgColumns.some((i) => columnMatches(texts[i], screen.kg))) return false;
+        return true;
+      }),
+    [boxColumns, filters, headers, kgColumns, list, screen.boxes, screen.kg, screen.text]
+  );
+
   return (
-    <Paper sx={{ overflow: "auto", maxHeight }}>
-      <Table size="small" stickyHeader>
+    <Paper sx={{ width: "100%", overflow: "auto", maxHeight }}>
+      <Table size="small" stickyHeader sx={{ width: "100%" }}>
         <TableHead>
           <TableRow>
-            {headers.map((h) => (
-              <TableCell key={h} sx={{ fontWeight: 700 }}>
+            {headers.map((h, i) => (
+              <TableCell key={`h-${i}-${h}`} align="center">
                 {h}
               </TableCell>
             ))}
           </TableRow>
+          <TableRow className="sf-filter">
+            {headers.map((h, i) => (
+              <TableCell key={`f-${i}-${h}`} align="center" sx={{ top: 41 }}>
+                {h ? (
+                  <TextField
+                    variant="standard"
+                    size="small"
+                    fullWidth
+                    value={filters[i] || ""}
+                    placeholder={t("filter")}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      setFilters((prev) => {
+                        const next = headers.map((_, idx) => prev[idx] || "");
+                        next[i] = value;
+                        return next;
+                      });
+                    }}
+                    inputProps={{ "aria-label": `${t("filter")} ${h}`, style: { textAlign: "center", fontSize: 12 } }}
+                  />
+                ) : null}
+              </TableCell>
+            ))}
+          </TableRow>
         </TableHead>
-        <TableBody>{rows}</TableBody>
+        <TableBody>
+          {visible.length ? (
+            visible.map((row) => centerRow(row))
+          ) : (
+            <TableRow>
+              <TableCell align="center" colSpan={Math.max(headers.length, 1)}>
+                {t("noRows")}
+              </TableCell>
+            </TableRow>
+          )}
+        </TableBody>
       </Table>
     </Paper>
   );
@@ -166,16 +264,69 @@ function stockRow(r, t) {
   ];
 }
 
-function WarehouseTables({ sections, filename = "StockFlow" }) {
+function groupByProduct(sections) {
+  const map = new Map();
+  for (const section of sections) {
+    for (const row of section.rows || []) {
+      const key = row.product_no || "";
+      const cur = map.get(key) || {
+        product_no: row.product_no,
+        product_description: row.product_description || "",
+        byWh: {},
+        boxes: 0,
+        kg: 0,
+      };
+      const boxes = Number(row.boxes || 0);
+      const kg = Number(row.kg || 0);
+      cur.byWh[section.warehouse] = { boxes, kg };
+      cur.boxes += boxes;
+      cur.kg += kg;
+      if (!cur.product_description && row.product_description) cur.product_description = row.product_description;
+      map.set(key, cur);
+    }
+  }
+  return [...map.values()].sort((a, b) => b.boxes - a.boxes || String(a.product_no).localeCompare(String(b.product_no)));
+}
+
+function WarehouseTables({ sections, filename = "StockFlow", showAge = false, showTotal = false }) {
   const { t } = useLang();
+  const [tab, setTab] = useState("almacen");
   if (!sections?.length) {
     return <Alert severity="info">{t("noStock")}</Alert>;
   }
   const headers = stockHeaders(t);
+  if (showAge) headers.splice(3, 0, "Días empaque");
+  const totalBoxes = sections.reduce((s, section) => s + Number(section.summary?.boxes || 0), 0);
+  const totalKg = sections.reduce((s, section) => s + Number(section.summary?.kg || 0), 0);
   return (
     <Stack spacing={3}>
+      {showTotal && (
+        <Paper sx={{ p: 2 }}>
+          <Typography variant="subtitle2" color="text.secondary">
+            Total {sections.map((section) => section.warehouse).join(" + ")}
+          </Typography>
+          <Typography variant="h6" sx={{ fontWeight: 800 }}>
+            {fmt(totalBoxes, 0)} cajas · {fmt(totalKg)} kg
+          </Typography>
+        </Paper>
+      )}
+      <Tabs value={tab} onChange={(_e, value) => setTab(value)} sx={{ borderBottom: 1, borderColor: "divider" }}>
+        <Tab value="almacen" label="Por almacén" sx={{ textTransform: "none" }} />
+        <Tab value="agrupada" label="Agrupada" sx={{ textTransform: "none" }} />
+      </Tabs>
+      {tab === "agrupada" ? (
+        <GroupedTable sections={sections} filename={filename} />
+      ) : (
+        <>
       <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
-        <ExportButton filename={filename} sheets={warehouseSheets(sections, headers, (r) => stockRow(r, t))} />
+        <ExportButton
+          filename={filename}
+          sheets={warehouseSheets(sections, headers, (r) => {
+            const row = stockRow(r, t);
+            if (showAge) row.splice(3, 0, r.days_since_packing ?? "");
+            return row;
+          })}
+        />
       </Box>
       {sections.map((section) => (
         <Paper key={section.warehouse} sx={{ p: 2 }}>
@@ -199,7 +350,11 @@ function WarehouseTables({ sections, filename = "StockFlow" }) {
                 {
                   name: `Alm ${section.warehouse}`,
                   headers,
-                  rows: (section.rows || []).map((r) => stockRow(r, t)),
+                  rows: (section.rows || []).map((r) => {
+                    const row = stockRow(r, t);
+                    if (showAge) row.splice(3, 0, r.days_since_packing ?? "");
+                    return row;
+                  }),
                 },
               ]}
             />
@@ -218,6 +373,20 @@ function WarehouseTables({ sections, filename = "StockFlow" }) {
                 </TableCell>
                 <TableCell align="right">{r.lot_count ?? "—"}</TableCell>
                 <TableCell>{fmtDate(r.packing_date)}</TableCell>
+                {showAge && (
+                  <TableCell align="center">
+                    {r.days_since_packing == null ? (
+                      "—"
+                    ) : (
+                      <Chip
+                        size="small"
+                        label={`${r.days_since_packing} ${r.days_since_packing === 1 ? "día" : "días"}`}
+                        color={r.days_since_packing === 6 ? "warning" : "error"}
+                        sx={{ fontWeight: 700, minWidth: 64 }}
+                      />
+                    )}
+                  </TableCell>
+                )}
                 <TableCell>{fmtDate(r.expiry_date)}</TableCell>
                 <TableCell align="right">{fmt(r.boxes, 0)}</TableCell>
                 <TableCell align="right">{fmt(r.kg)}</TableCell>
@@ -229,7 +398,71 @@ function WarehouseTables({ sections, filename = "StockFlow" }) {
           />
         </Paper>
       ))}
+        </>
+      )}
     </Stack>
+  );
+}
+
+function GroupedTable({ sections, filename }) {
+  const rows = groupByProduct(sections);
+  const headers = [
+    "Producto",
+    ...sections.map((section) => `Cajas ${section.warehouse}`),
+    ...sections.map((section) => `Kg ${section.warehouse}`),
+    "Total cajas",
+    "Total kg",
+  ];
+  return (
+    <Paper sx={{ p: 2 }}>
+      <Stack direction="row" justifyContent="flex-end" sx={{ mb: 1 }}>
+        <ExportButton
+          filename={`${filename}_agrupada`}
+          sheets={[
+            {
+              name: "Agrupada",
+              headers,
+              rows: rows.map((row) => [
+                `${row.product_no} ${row.product_description || ""}`.trim(),
+                ...sections.map((section) => row.byWh[section.warehouse]?.boxes ?? 0),
+                ...sections.map((section) => row.byWh[section.warehouse]?.kg ?? 0),
+                row.boxes,
+                row.kg,
+              ]),
+            },
+          ]}
+        />
+      </Stack>
+      <DataTable
+        headers={headers}
+        rows={rows.map((row) => (
+          <TableRow key={row.product_no}>
+            <TableCell>
+              <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                {row.product_no}
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                {row.product_description || "—"}
+              </Typography>
+            </TableCell>
+            {sections.map((section) => (
+              <TableCell key={`cajas-${section.warehouse}`} align="center">
+                {fmt(row.byWh[section.warehouse]?.boxes ?? 0, 0)}
+              </TableCell>
+            ))}
+            {sections.map((section) => (
+              <TableCell key={`kg-${section.warehouse}`} align="center">
+                {fmt(row.byWh[section.warehouse]?.kg ?? 0)}
+              </TableCell>
+            ))}
+            <TableCell align="center" sx={{ fontWeight: 700 }}>
+              {fmt(row.boxes, 0)}
+            </TableCell>
+            <TableCell align="center" sx={{ fontWeight: 700 }}>{fmt(row.kg)}</TableCell>
+          </TableRow>
+        ))}
+      />
+    </Paper>
   );
 }
 
@@ -385,29 +618,44 @@ export default function App() {
 function StockApp({ onLogout, user }) {
   const { t } = useLang();
   const [view, setView] = useState("dashboard");
-  const [warehouse, setWarehouse] = useState("");
+  const [selectedWarehouses, setSelectedWarehouses] = useState([]);
   const [product, setProduct] = useState("");
+  const [appliedProduct, setAppliedProduct] = useState("");
+  const warehouse = selectedWarehouses.join(",");
   const [warehouses, setWarehouses] = useState([]);
   const [subtitle, setSubtitle] = useState("Stock histórico frente a stock vivo");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [content, setContent] = useState(null);
   const [snapshotId, setSnapshotId] = useState(null);
+  const [filtersOpen, setFiltersOpen] = useState(true);
+  const [screenText, setScreenText] = useState("");
+  const [screenBoxes, setScreenBoxes] = useState("");
+  const [screenKg, setScreenKg] = useState("");
   const refreshRef = useRef(false);
 
   const warehouseChoices = useMemo(() => {
-    const preferred = ["E", "G", "V3", "J", "W", "Z"];
-    const extra = warehouses.map((w) => w.code).filter((c) => !preferred.includes(c));
+    const preferred = view === "segunda" ? ["E", "G", "W", "J"] : ["E", "G", "V3", "J", "W", "Z"];
+    const extra = view === "segunda" ? [] : warehouses.map((w) => w.code).filter((c) => !preferred.includes(c));
     return ["", ...preferred, ...extra];
-  }, [warehouses]);
+  }, [view, warehouses]);
+
+  useEffect(() => {
+    if (view !== "segunda") return;
+    const allowed = ["E", "G", "W", "J"];
+    setSelectedWarehouses((cur) => {
+      const next = cur.filter((code) => allowed.includes(code));
+      return next.length === cur.length ? cur : next;
+    });
+  }, [view]);
 
   const qs = useMemo(() => {
     const p = new URLSearchParams();
     if (warehouse) p.set("warehouse", warehouse);
-    if (product) p.set("product_no", product);
+    if (appliedProduct) p.set("product_no", appliedProduct);
     const s = p.toString();
     return s ? `?${s}` : "";
-  }, [warehouse, product]);
+  }, [warehouse, appliedProduct]);
 
   const menuViews = [...VIEW_IDS, ...(user?.role === "admin" ? ["usuarios"] : [])].map((id) => [id, t(`nav_${id}`)]);
   const title = menuViews.find((v) => v[0] === view)?.[1] || "Stock Flow";
@@ -428,7 +676,7 @@ function StockApp({ onLogout, user }) {
     refreshRef.current = false;
     const liveParams = new URLSearchParams();
     if (warehouse) liveParams.set("warehouse", warehouse);
-    if (product) liveParams.set("product_no", product);
+    if (appliedProduct) liveParams.set("product_no", appliedProduct);
     if (forceRefresh) liveParams.set("refresh", "1");
     const liveQs = liveParams.toString() ? `?${liveParams}` : "";
     try {
@@ -496,9 +744,9 @@ function StockApp({ onLogout, user }) {
                     <TableRow
                       key={w.warehouse}
                       hover
-                      selected={warehouse === w.warehouse}
+                      selected={selectedWarehouses.includes(w.warehouse)}
                       onClick={() => {
-                        setWarehouse(w.warehouse);
+                        setSelectedWarehouses([w.warehouse]);
                         setView("vivo");
                       }}
                       sx={{ cursor: "pointer" }}
@@ -533,8 +781,38 @@ function StockApp({ onLogout, user }) {
             <Alert severity="info" sx={{ mb: 2 }}>
               Stock en tiempo real de Business Central. Se refresca solo cada 5 minutos (no usa la foto de las 05:00).
             </Alert>
-            {!warehouse && <Kpis summary={d.summary} />}
-            <WarehouseTables sections={d.warehouses} filename={`StockFlow_vivo_${d.as_of || "hoy"}`} />
+            {!warehouse && !appliedProduct && <Kpis summary={d.summary} />}
+            <WarehouseTables
+              sections={d.warehouses}
+              filename={`StockFlow_vivo_${d.as_of || "hoy"}`}
+              showTotal={selectedWarehouses.length > 1 || Boolean(appliedProduct)}
+            />
+          </Box>
+        );
+        return;
+      }
+      if (view === "segunda") {
+        const sep = liveQs ? "&" : "?";
+        const d = await api(`/stock/live${liveQs}${sep}review_days=6`);
+        const nWh = (d.warehouses || []).length;
+        const when = d.queried_at ? new Date(d.queried_at).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
+        setSubtitle(
+          warehouse
+            ? `2ª calidad · almacén ${warehouse} · ${fmt(d.summary?.boxes, 0)} cajas${when ? ` · actualizado ${when}` : ""}`
+            : `2ª calidad · ${nWh} almacenes · ${fmt(d.summary?.boxes, 0)} cajas${when ? ` · actualizado ${when}` : ""}`
+        );
+        setContent(
+          <Box>
+            <Alert severity="warning" sx={{ mb: 2 }}>
+              Producto fresco de E, G, W y J con 6 o 7 días desde el empaque y sin venta. Hay que enviarlo a revisión. Naranja = 6 días. Rojo = 7 días. Lo de más de 7 días ya debería haber pasado por aquí.
+            </Alert>
+            {!warehouse && !appliedProduct && <Kpis summary={d.summary} />}
+            <WarehouseTables
+              sections={d.warehouses}
+              filename={`StockFlow_2calidad_${d.as_of || "hoy"}`}
+              showAge
+              showTotal={selectedWarehouses.length > 1 || Boolean(appliedProduct)}
+            />
           </Box>
         );
         return;
@@ -579,14 +857,18 @@ function StockApp({ onLogout, user }) {
                 ))}
               />
             </Paper>
-            {!warehouse && <Kpis summary={d.summary} />}
-            <WarehouseTables sections={d.warehouses} filename={`StockFlow_foto_${d.date}`} />
+            {!warehouse && !appliedProduct && <Kpis summary={d.summary} />}
+            <WarehouseTables
+              sections={d.warehouses}
+              filename={`StockFlow_foto_${d.date}`}
+              showTotal={selectedWarehouses.length > 1 || Boolean(appliedProduct)}
+            />
           </Box>
         );
         return;
       }
       if (view === "evolucion") {
-        const extra = [`days=30`, warehouse && `warehouse=${encodeURIComponent(warehouse)}`, product && `product_no=${encodeURIComponent(product)}`]
+        const extra = [`days=30`, warehouse && `warehouse=${encodeURIComponent(warehouse)}`, appliedProduct && `product_no=${encodeURIComponent(appliedProduct)}`]
           .filter(Boolean)
           .join("&");
         const d = await api(`/evolution?${extra}`);
@@ -603,8 +885,16 @@ function StockApp({ onLogout, user }) {
                 sheets={[
                   {
                     name: "Evolucion",
-                    headers: ["Fecha", "Stock inicial kg", "Stock final kg", "Variación"],
-                    rows: (d.movement || []).map((m) => [fmtDate(m.date), m.stock_inicial, m.stock_final, m.variacion]),
+                    headers: ["Fecha", "Cajas inicial", "Kg inicial", "Cajas final", "Kg final", "Var. cajas", "Var. kg"],
+                    rows: (d.points || []).map((p, i, arr) => [
+                      fmtDate(p.date),
+                      i ? arr[i - 1].boxes : null,
+                      i ? arr[i - 1].kg : null,
+                      p.boxes,
+                      p.kg,
+                      i ? Math.round((Number(p.boxes) - Number(arr[i - 1].boxes)) * 10) / 10 : null,
+                      i ? Math.round((Number(p.kg) - Number(arr[i - 1].kg)) * 10) / 10 : null,
+                    ]),
                   },
                 ]}
               />
@@ -613,13 +903,16 @@ function StockApp({ onLogout, user }) {
               <LineChart points={d.points} />
             </Paper>
             <DataTable
-              headers={["Fecha", "Stock inicial kg", "Stock final kg", "Variación"]}
-              rows={(d.movement || []).map((m) => (
-                <TableRow key={m.date}>
-                  <TableCell>{fmtDate(m.date)}</TableCell>
-                  <TableCell align="right">{fmt(m.stock_inicial)}</TableCell>
-                  <TableCell align="right">{fmt(m.stock_final)}</TableCell>
-                  <TableCell align="right">{fmt(m.variacion)}</TableCell>
+              headers={["Fecha", "Cajas inicial", "Kg inicial", "Cajas final", "Kg final", "Var. cajas", "Var. kg"]}
+              rows={(d.points || []).map((p, i, arr) => (
+                <TableRow key={p.date}>
+                  <TableCell>{fmtDate(p.date)}</TableCell>
+                  <TableCell align="center">{i ? fmt(arr[i - 1].boxes, 0) : "—"}</TableCell>
+                  <TableCell align="center">{i ? fmt(arr[i - 1].kg) : "—"}</TableCell>
+                  <TableCell align="center">{fmt(p.boxes, 0)}</TableCell>
+                  <TableCell align="center">{fmt(p.kg)}</TableCell>
+                  <TableCell align="center">{i ? fmt(Number(p.boxes) - Number(arr[i - 1].boxes), 0) : "—"}</TableCell>
+                  <TableCell align="center">{i ? fmt(Number(p.kg) - Number(arr[i - 1].kg)) : "—"}</TableCell>
                 </TableRow>
               ))}
             />
@@ -638,7 +931,7 @@ function StockApp({ onLogout, user }) {
                 sheets={[
                   {
                     name: "Caducidades",
-                    headers: ["Almacén", "Item", "Producto", "Caducidad", "Días", "Estado", "Kg"],
+                    headers: ["Almacén", "Item", "Producto", "Caducidad", "Días", "Estado", "Cajas", "Kg"],
                     rows: d.rows.map((r) => [
                       r.warehouse,
                       r.product_no,
@@ -646,6 +939,7 @@ function StockApp({ onLogout, user }) {
                       fmtDate(r.expiry_date),
                       r.days_to_expiry,
                       t(r.expiry_status) || r.expiry_status,
+                      r.boxes,
                       r.kg,
                     ]),
                   },
@@ -654,18 +948,19 @@ function StockApp({ onLogout, user }) {
             </Stack>
             <Kpis summary={d.summary} />
             <DataTable
-              headers={["Almacén", "Item", "Producto", "Caducidad", "Días", "Estado", "Kg"]}
+              headers={["Almacén", "Item", "Producto", "Caducidad", "Días", "Estado", "Cajas", "Kg"]}
               rows={d.rows.map((r, i) => (
                 <TableRow key={i}>
                   <TableCell>{r.warehouse}</TableCell>
                   <TableCell>{r.product_no}</TableCell>
                   <TableCell>{r.product_description}</TableCell>
                   <TableCell>{fmtDate(r.expiry_date)}</TableCell>
-                  <TableCell align="right">{r.days_to_expiry ?? "—"}</TableCell>
+                  <TableCell align="center">{r.days_to_expiry ?? "—"}</TableCell>
                   <TableCell>
                     <StatusChip status={r.expiry_status} />
                   </TableCell>
-                  <TableCell align="right">{fmt(r.kg)}</TableCell>
+                  <TableCell align="center">{fmt(r.boxes, 0)}</TableCell>
+                  <TableCell align="center">{fmt(r.kg)}</TableCell>
                 </TableRow>
               ))}
             />
@@ -713,7 +1008,7 @@ function StockApp({ onLogout, user }) {
               <DataTable
                 headers={["Lote (nº caja)", "Almacén", "Producto", "Descripción", "Líneas ILE", "Cajas", "De más", "Kg"]}
                 rows={(d.lots || []).slice(0, 800).map((r) => (
-                  <TableRow key={r.lot_no} sx={{ bgcolor: "warning.light" }}>
+                  <TableRow key={r.lot_no} sx={{ "& .MuiTableCell-body": { bgcolor: "warning.light" } }}>
                     <TableCell>{r.lot_no}</TableCell>
                     <TableCell>{r.warehouse}</TableCell>
                     <TableCell>{r.product_no}</TableCell>
@@ -801,13 +1096,16 @@ function StockApp({ onLogout, user }) {
                 sheets={[
                   {
                     name: "Comparacion",
-                    headers: ["Producto", "Descripción", "Almacén", "Kg 05:00", "Kg vivo", "Dif.", "%"],
+                    headers: ["Producto", "Descripción", "Almacén", "Cajas 05:00", "Kg 05:00", "Cajas vivo", "Kg vivo", "Dif. cajas", "Dif. kg", "%"],
                     rows: d.rows.map((r) => [
                       r.product_no,
                       r.product_description,
                       r.warehouse,
+                      r.boxes_inicial,
                       r.kg_inicial,
+                      r.boxes_vivo,
                       r.kg_vivo,
+                      Number(r.boxes_vivo || 0) - Number(r.boxes_inicial || 0),
                       r.kg_diff,
                       r.pct,
                     ]),
@@ -817,16 +1115,19 @@ function StockApp({ onLogout, user }) {
             </Stack>
             <Kpis summary={d.live} />
             <DataTable
-              headers={["Producto", "Descripción", "Almacén", "Kg 05:00", "Kg vivo", "Dif.", "%"]}
+              headers={["Producto", "Descripción", "Almacén", "Cajas 05:00", "Kg 05:00", "Cajas vivo", "Kg vivo", "Dif. cajas", "Dif. kg", "%"]}
               rows={d.rows.map((r, i) => (
                 <TableRow key={i}>
                   <TableCell>{r.product_no}</TableCell>
                   <TableCell>{r.product_description}</TableCell>
                   <TableCell>{r.warehouse}</TableCell>
-                  <TableCell align="right">{fmt(r.kg_inicial)}</TableCell>
-                  <TableCell align="right">{fmt(r.kg_vivo)}</TableCell>
-                  <TableCell align="right">{fmt(r.kg_diff)}</TableCell>
-                  <TableCell align="right">{r.pct == null ? "—" : `${r.pct}%`}</TableCell>
+                  <TableCell align="center">{fmt(r.boxes_inicial, 0)}</TableCell>
+                  <TableCell align="center">{fmt(r.kg_inicial)}</TableCell>
+                  <TableCell align="center">{fmt(r.boxes_vivo, 0)}</TableCell>
+                  <TableCell align="center">{fmt(r.kg_vivo)}</TableCell>
+                  <TableCell align="center">{fmt(Number(r.boxes_vivo || 0) - Number(r.boxes_inicial || 0), 0)}</TableCell>
+                  <TableCell align="center">{fmt(r.kg_diff)}</TableCell>
+                  <TableCell align="center">{r.pct == null ? "—" : `${r.pct}%`}</TableCell>
                 </TableRow>
               ))}
             />
@@ -914,7 +1215,7 @@ function StockApp({ onLogout, user }) {
     } finally {
       setBusy(false);
     }
-  }, [product, qs, snapshotId, t, view, warehouse]);
+  }, [appliedProduct, qs, snapshotId, t, view, warehouse]);
 
   useEffect(() => {
     loadConfig();
@@ -928,7 +1229,7 @@ function StockApp({ onLogout, user }) {
   renderRef.current = render;
 
   useEffect(() => {
-    const liveViews = ["dashboard", "vivo", "caducidades", "repetidas", "comparacion"];
+    const liveViews = ["dashboard", "vivo", "segunda", "caducidades", "repetidas", "comparacion"];
     if (!liveViews.includes(view)) return undefined;
     const id = setInterval(() => {
       refreshRef.current = true;
@@ -937,7 +1238,13 @@ function StockApp({ onLogout, user }) {
     return () => clearInterval(id);
   }, [view]);
 
+  const screenFilter = useMemo(
+    () => ({ text: screenText, boxes: screenBoxes, kg: screenKg }),
+    [screenBoxes, screenKg, screenText]
+  );
+
   return (
+    <ScreenFilterContext.Provider value={screenFilter}>
     <Box sx={{ display: "flex", minHeight: "100vh" }}>
       <CssBaseline />
       <Drawer
@@ -974,7 +1281,7 @@ function StockApp({ onLogout, user }) {
         </List>
         <UserMenu user={user} onLogout={onLogout} />
       </Drawer>
-      <Box sx={{ flexGrow: 1 }}>
+      <Box sx={{ flexGrow: 1, minWidth: 0 }}>
         <AppBar position="sticky" color="inherit" elevation={0} sx={{ borderBottom: "1px solid #e0e0e0" }}>
           <Toolbar sx={{ gap: 2, flexWrap: "wrap" }}>
             <Box sx={{ flexGrow: 1 }}>
@@ -983,28 +1290,50 @@ function StockApp({ onLogout, user }) {
                 {subtitle}
               </Typography>
             </Box>
-            <ToggleButtonGroup
-              exclusive
-              size="small"
-              value={warehouse}
-              onChange={(_e, value) => {
-                if (value !== null) setWarehouse(value);
-              }}
-            >
-              {warehouseChoices.map((code) => (
-                <ToggleButton key={code || "all"} value={code} sx={{ px: 1.5, textTransform: "none" }}>
-                  {code || t("all")}
+            <ToggleButtonGroup size="small">
+              <ToggleButton
+                value=""
+                selected={selectedWarehouses.length === 0}
+                onClick={() => setSelectedWarehouses([])}
+                sx={{ px: 1.5, textTransform: "none" }}
+              >
+                {t("all")}
+              </ToggleButton>
+              {warehouseChoices.filter(Boolean).map((code) => (
+                <ToggleButton
+                  key={code}
+                  value={code}
+                  selected={selectedWarehouses.includes(code)}
+                  onClick={() =>
+                    setSelectedWarehouses((cur) =>
+                      cur.includes(code) ? cur.filter((item) => item !== code) : [...cur, code]
+                    )
+                  }
+                  sx={{ px: 1.5, textTransform: "none" }}
+                >
+                  {code}
                 </ToggleButton>
               ))}
             </ToggleButtonGroup>
-            <TextField size="small" label={t("product")} value={product} onChange={(e) => setProduct(e.target.value)} />
-            <Button variant="outlined" onClick={render} disabled={busy}>
+            <TextField
+              size="small"
+              label={t("product")}
+              value={product}
+              onChange={(e) => setProduct(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") setAppliedProduct(product);
+              }}
+            />
+            <Button variant="outlined" onClick={() => setAppliedProduct(product)} disabled={busy}>
               {t("filter")}
+            </Button>
+            <Button variant="contained" onClick={() => setFiltersOpen((open) => !open)} sx={{ textTransform: "none" }}>
+              {filtersOpen ? t("hideFilters") : t("showFilters")}
             </Button>
           </Toolbar>
           {busy && <LinearProgress />}
         </AppBar>
-        <Container maxWidth="xl" sx={{ py: 3 }}>
+        <Box sx={{ width: "100%", boxSizing: "border-box", py: 2.5, px: { xs: 1.5, md: 2.5 } }}>
           {error && (
             <Alert severity="error" sx={{ mb: 2 }}>
               {error}
@@ -1016,8 +1345,44 @@ function StockApp({ onLogout, user }) {
             </Stack>
           )}
           {content}
-        </Container>
+        </Box>
+      </Box>
+      <Box
+        sx={{
+          width: filtersOpen ? 280 : 0,
+          flexShrink: 0,
+          overflow: "hidden",
+          transition: "width 0.2s ease",
+          borderLeft: filtersOpen ? "1px solid #e0e0e0" : "none",
+          bgcolor: "#fff",
+        }}
+      >
+        <Box sx={{ width: 280, position: "sticky", top: 0, height: "100vh", overflow: "auto", p: 2 }}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
+            {t("filtersPanel")}
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 2 }}>
+            {t("filtersHint")}
+          </Typography>
+          <Stack spacing={2}>
+            <TextField size="small" label={t("searchTables")} value={screenText} onChange={(e) => setScreenText(e.target.value)} />
+            <TextField size="small" label={t("filterBoxes")} value={screenBoxes} onChange={(e) => setScreenBoxes(e.target.value)} />
+            <TextField size="small" label={t("filterKg")} value={screenKg} onChange={(e) => setScreenKg(e.target.value)} />
+            <Button
+              variant="outlined"
+              onClick={() => {
+                setScreenText("");
+                setScreenBoxes("");
+                setScreenKg("");
+              }}
+              sx={{ textTransform: "none" }}
+            >
+              {t("clearFilters")}
+            </Button>
+          </Stack>
+        </Box>
       </Box>
     </Box>
+    </ScreenFilterContext.Provider>
   );
 }

@@ -41,7 +41,7 @@ const router = express.Router();
 let liveCache = { at: 0, rows: null };
 
 export const STOCK_DEFINITION =
-  "ILE Open=1 AND Remaining Quantity <> 0 | kg=Kilos | cajas=Remaining Quantity | foto fija en Azure SQL";
+  "API OData Movs_productos_Excel | almacén=Location_Code | Open=true AND Remaining Quantity <> 0 | kg=Kilos | cajas=Remaining Quantity | foto fija en Azure SQL";
 
 async function liveRows(force = false) {
   const now = Date.now();
@@ -97,7 +97,8 @@ router.get("/health", (_req, res) => {
     ok: true,
     engine: "node",
     storage: "azure-sql",
-    bc_configured: Boolean(config.bc.server),
+    bc_configured: Boolean(config.bcApi.tenantId && config.bcApi.clientId && config.bcApi.clientSecret && config.bcApi.companyName),
+    bc_source: "api",
     app_sql: Boolean(config.app.server),
     definition: STOCK_DEFINITION,
   });
@@ -182,7 +183,20 @@ router.get("/config", (_req, res) => res.json(getConfig()));
 
 router.get("/stock/live", async (req, res) => {
   try {
-    const rows = enrichRows(await liveRows(wantRefresh(req)), req);
+    let source = await liveRows(wantRefresh(req));
+    let rows = enrichRows(source, req);
+    const reviewDays = Number(req.query.review_days || 0);
+    if (reviewDays > 0) {
+      // 2ª calidad: producto fresco (E, G, W, J) con 6 o 7 días desde el empaque.
+      const fresh = new Set(["E", "G", "W", "J"]);
+      rows = rows.filter(
+        (r) =>
+          fresh.has(r.warehouse) &&
+          r.days_since_packing != null &&
+          r.days_since_packing >= reviewDays &&
+          r.days_since_packing <= reviewDays + 1
+      );
+    }
     const last = await latestOkSnapshot();
     res.json({
       source: "live",

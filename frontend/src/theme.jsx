@@ -26,6 +26,53 @@ export function makeTheme(mode) {
       h5: { fontWeight: 700 },
       h6: { fontWeight: 700 },
     },
+    components: {
+      MuiTable: {
+        styleOverrides: {
+          root: { width: "100%" },
+        },
+      },
+      MuiTableCell: {
+        styleOverrides: {
+          root: {
+            textAlign: "center",
+            fontVariantNumeric: "tabular-nums",
+          },
+          sizeSmall: {
+            padding: "9px 12px",
+          },
+          head: {
+            fontWeight: 700,
+            textAlign: "center",
+            color: "#fff",
+            backgroundColor: dark ? "#243044" : "#0B2158",
+            borderBottom: "none",
+          },
+          stickyHeader: {
+            color: "#fff",
+            backgroundColor: dark ? "#243044" : "#0B2158",
+          },
+        },
+      },
+      MuiTableRow: {
+        styleOverrides: {
+          root: {
+            "&:nth-of-type(even) .MuiTableCell-body": {
+              backgroundColor: dark ? "rgba(255,255,255,0.045)" : "#F4F6FA",
+            },
+            "&.Mui-selected .MuiTableCell-body": {
+              backgroundColor: dark ? "rgba(138,180,248,0.18)" : "rgba(30,58,140,0.12)",
+            },
+            "&.sf-filter .MuiTableCell-stickyHeader": {
+              backgroundColor: dark ? "#1a2433" : "#ffffff",
+              color: dark ? "#e8eef7" : "#1a1a1a",
+              fontWeight: 400,
+              borderBottom: dark ? "1px solid #2c3a4d" : "1px solid #e0e0e0",
+            },
+          },
+        },
+      },
+    },
   });
 }
 

@@ -50,6 +50,13 @@ export const config = {
     user: process.env.BC_USER || "",
     password: process.env.BC_PASSWORD || "",
   },
+  bcApi: {
+    tenantId: process.env.TENANT_ID || "",
+    clientId: process.env.CLIENT_ID || "",
+    clientSecret: process.env.CLIENT_SECRET || "",
+    companyName: process.env.COMPANY_NAME || "",
+    environment: process.env.BC_ENVIRONMENT || "Produccion",
+  },
   snapshotHour: Number(process.env.SNAPSHOT_HOUR || 5),
   snapshotMinute: Number(process.env.SNAPSHOT_MINUTE || 0),
   expiryWarningDays: Number(process.env.EXPIRY_WARNING_DAYS || 7),

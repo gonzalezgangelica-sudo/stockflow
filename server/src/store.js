@@ -281,8 +281,17 @@ export async function evolution(days, warehouse, product_no) {
                 FROM dbo.stock_snapshot_line WHERE snapshot_id=@id`;
     const inputs = { id: s.id };
     if (warehouse) {
-      text += " AND warehouse=@warehouse";
-      inputs.warehouse = warehouse;
+      const codes = String(warehouse).split(",").map((s) => s.trim()).filter(Boolean);
+      if (codes.length === 1) {
+        text += " AND warehouse=@warehouse";
+        inputs.warehouse = codes[0];
+      } else if (codes.length > 1) {
+        const names = codes.map((_, i) => `@wh${i}`);
+        text += ` AND warehouse IN (${names.join(",")})`;
+        codes.forEach((code, i) => {
+          inputs[`wh${i}`] = code;
+        });
+      }
     }
     if (product_no) {
       text += " AND product_no=@product_no";
