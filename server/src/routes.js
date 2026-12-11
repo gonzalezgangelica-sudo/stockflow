@@ -9,6 +9,7 @@ import {
   enrich,
   findRepeatedBoxes,
   packingAnalysis,
+  splitBoxesByWarehouse,
   splitByWarehouse,
   summarize,
   todayISO,
@@ -83,6 +84,28 @@ function warehousePayload(rows) {
     ...section,
     name: names[section.warehouse] || section.warehouse,
   }));
+}
+
+function warehouseBoxesPayload(rows) {
+  const names = Object.fromEntries((getConfig().warehouses || []).map((w) => [w.code, w.name]));
+  return splitBoxesByWarehouse(rows).map((section) => ({
+    ...section,
+    name: names[section.warehouse] || section.warehouse,
+  }));
+}
+
+function filterReviewDays(rows, req) {
+  const reviewDays = Number(req.query.review_days || 0);
+  if (reviewDays <= 0) return rows;
+  // 2ª calidad: producto fresco (E, G, W, J) con 6 o 7 días desde el empaque.
+  const fresh = new Set(["E", "G", "W", "J"]);
+  return rows.filter(
+    (r) =>
+      fresh.has(r.warehouse) &&
+      r.days_since_packing != null &&
+      r.days_since_packing >= reviewDays &&
+      r.days_since_packing <= reviewDays + 1
+  );
 }
 
 function jobKeyOk(req) {
@@ -184,19 +207,7 @@ router.get("/config", (_req, res) => res.json(getConfig()));
 router.get("/stock/live", async (req, res) => {
   try {
     let source = await liveRows(wantRefresh(req));
-    let rows = enrichRows(source, req);
-    const reviewDays = Number(req.query.review_days || 0);
-    if (reviewDays > 0) {
-      // 2ª calidad: producto fresco (E, G, W, J) con 6 o 7 días desde el empaque.
-      const fresh = new Set(["E", "G", "W", "J"]);
-      rows = rows.filter(
-        (r) =>
-          fresh.has(r.warehouse) &&
-          r.days_since_packing != null &&
-          r.days_since_packing >= reviewDays &&
-          r.days_since_packing <= reviewDays + 1
-      );
-    }
+    let rows = filterReviewDays(enrichRows(source, req), req);
     const last = await latestOkSnapshot();
     res.json({
       source: "live",
@@ -206,6 +217,21 @@ router.get("/stock/live", async (req, res) => {
       initial_snapshot_date: last?.snapshot_date || null,
       summary: summarize(rows),
       warehouses: warehousePayload(rows),
+      total_rows: rows.length,
+    });
+  } catch (err) {
+    res.status(503).json({ detail: `No se pudo leer stock vivo: ${err.message}` });
+  }
+});
+
+router.get("/stock/live/boxes", async (req, res) => {
+  try {
+    const source = await liveRows(wantRefresh(req));
+    const rows = filterReviewDays(enrichRows(source, req), req);
+    res.json({
+      source: "live",
+      as_of: todayISO(),
+      warehouses: warehouseBoxesPayload(rows),
       total_rows: rows.length,
     });
   } catch (err) {
@@ -262,6 +288,18 @@ router.get("/snapshots/:id", async (req, res) => {
     status: snap.status,
     summary: summarize(rows),
     warehouses: warehousePayload(rows),
+    total_rows: rows.length,
+  });
+});
+
+router.get("/snapshots/:id/boxes", async (req, res) => {
+  const snap = await getSnapshot(Number(req.params.id));
+  if (!snap) return res.status(404).json({ detail: "Fotografia no encontrada" });
+  const rows = await enrichSnap(snap.id, req);
+  res.json({
+    id: snap.id,
+    date: snap.snapshot_date,
+    warehouses: warehouseBoxesPayload(rows),
     total_rows: rows.length,
   });
 });

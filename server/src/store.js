@@ -31,6 +31,8 @@ function mapSnap(r) {
 function mapLine(r) {
   return {
     ...r,
+    farm: String(r.farm || "").trim(),
+    pieces: Number(r.pieces || 0),
     packing_date: isoDate(r.packing_date),
     harvest_date: isoDate(r.harvest_date),
     expiry_date: isoDate(r.expiry_date),
@@ -172,6 +174,8 @@ async function bulkLines(snapshotId, rows) {
   table.columns.add("product_no", sql.NVarChar(40), { nullable: false });
   table.columns.add("product_description", sql.NVarChar(200), { nullable: false });
   table.columns.add("lot_no", sql.NVarChar(50), { nullable: false });
+  table.columns.add("farm", sql.NVarChar(40), { nullable: false });
+  table.columns.add("pieces", sql.Float, { nullable: false });
   table.columns.add("packing_date", sql.Date, { nullable: true });
   table.columns.add("harvest_date", sql.Date, { nullable: true });
   table.columns.add("expiry_date", sql.Date, { nullable: true });
@@ -186,6 +190,8 @@ async function bulkLines(snapshotId, rows) {
       String(r.product_no || "").slice(0, 40),
       String(r.product_description || "").slice(0, 200),
       String(r.lot_no || "").slice(0, 50),
+      String(r.farm || "").slice(0, 40),
+      Number(r.pieces || 0),
       r.packing_date || null,
       r.harvest_date || null,
       r.expiry_date || null,

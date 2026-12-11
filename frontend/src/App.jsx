@@ -233,17 +233,32 @@ function StatusChip({ status }) {
   return <Chip size="small" label={t(status) || status || "—"} color={statusColor(status)} variant={status === "Sin fecha" ? "outlined" : "filled"} />;
 }
 
-function ExportButton({ filename, sheets }) {
+function ExportButton({ filename, sheets, onExport }) {
   const { t } = useLang();
-  if (!sheets?.length) return null;
+  const [exporting, setExporting] = useState(false);
+  if (!onExport && !sheets?.length) return null;
+  async function handleClick() {
+    if (!onExport) {
+      downloadExcel(filename, sheets);
+      return;
+    }
+    setExporting(true);
+    try {
+      const built = await onExport();
+      if (built?.length) downloadExcel(filename, built);
+    } finally {
+      setExporting(false);
+    }
+  }
   return (
     <Button
       size="small"
       variant="outlined"
-      onClick={() => downloadExcel(filename, sheets)}
+      disabled={exporting}
+      onClick={handleClick}
       sx={{ textTransform: "none", whiteSpace: "nowrap" }}
     >
-      {t("exportExcel")}
+      {exporting ? t("exportingExcel") : t("exportExcel")}
     </Button>
   );
 }
@@ -252,16 +267,45 @@ function stockHeaders(t) {
   return [t("col_product"), t("col_lots"), t("col_packing"), t("col_expiry"), t("col_boxes"), t("col_kg"), t("col_status")];
 }
 
-function stockRow(r, t) {
-  return [
-    `${r.product_no} ${r.product_description || ""}`.trim(),
-    r.lot_count ?? r.lots ?? 0,
+function boxHeaders(t, showAge = false) {
+  const h = [
+    t("col_product"),
+    t("col_lot"),
+    t("col_farm"),
+    t("col_pieces"),
+    t("col_harvest"),
+    t("col_packing"),
+    t("col_expiry"),
+    t("col_boxes"),
+    t("col_kg"),
+    t("col_status"),
+  ];
+  if (showAge) h.splice(6, 0, "Días empaque");
+  return h;
+}
+
+function boxRow(r, t, showAge = false) {
+  const row = [
+    r.product_no,
+    r.lot_no || "",
+    r.farm || "",
+    r.pieces ?? 0,
+    fmtDate(r.harvest_date),
     fmtDate(r.packing_date),
     fmtDate(r.expiry_date),
     r.boxes,
     r.kg,
     t(r.expiry_status) || r.expiry_status,
   ];
+  if (showAge) row.splice(6, 0, r.days_since_packing ?? "");
+  return row;
+}
+
+function withWarehouseParam(path, warehouseCode) {
+  const [base, query = ""] = String(path || "").split("?");
+  const params = new URLSearchParams(query);
+  params.set("warehouse", warehouseCode);
+  return `${base}?${params.toString()}`;
 }
 
 function groupByProduct(sections) {
@@ -288,7 +332,7 @@ function groupByProduct(sections) {
   return [...map.values()].sort((a, b) => b.boxes - a.boxes || String(a.product_no).localeCompare(String(b.product_no)));
 }
 
-function WarehouseTables({ sections, filename = "StockFlow", showAge = false, showTotal = false }) {
+function WarehouseTables({ sections, filename = "StockFlow", showAge = false, showTotal = false, boxesPath = "" }) {
   const { t } = useLang();
   const [tab, setTab] = useState("almacen");
   if (!sections?.length) {
@@ -296,6 +340,7 @@ function WarehouseTables({ sections, filename = "StockFlow", showAge = false, sh
   }
   const headers = stockHeaders(t);
   if (showAge) headers.splice(3, 0, "Días empaque");
+  const excelHeaders = boxHeaders(t, showAge);
   const totalBoxes = sections.reduce((s, section) => s + Number(section.summary?.boxes || 0), 0);
   const totalKg = sections.reduce((s, section) => s + Number(section.summary?.kg || 0), 0);
   return (
@@ -321,11 +366,10 @@ function WarehouseTables({ sections, filename = "StockFlow", showAge = false, sh
       <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
         <ExportButton
           filename={filename}
-          sheets={warehouseSheets(sections, headers, (r) => {
-            const row = stockRow(r, t);
-            if (showAge) row.splice(3, 0, r.days_since_packing ?? "");
-            return row;
-          })}
+          onExport={async () => {
+            const d = await api(boxesPath);
+            return warehouseSheets(d.warehouses || [], excelHeaders, (r) => boxRow(r, t, showAge));
+          }}
         />
       </Box>
       {sections.map((section) => (
@@ -346,17 +390,10 @@ function WarehouseTables({ sections, filename = "StockFlow", showAge = false, sh
             </Box>
             <ExportButton
               filename={`${filename}_${section.warehouse}`}
-              sheets={[
-                {
-                  name: `Alm ${section.warehouse}`,
-                  headers,
-                  rows: (section.rows || []).map((r) => {
-                    const row = stockRow(r, t);
-                    if (showAge) row.splice(3, 0, r.days_since_packing ?? "");
-                    return row;
-                  }),
-                },
-              ]}
+              onExport={async () => {
+                const d = await api(withWarehouseParam(boxesPath, section.warehouse));
+                return warehouseSheets(d.warehouses || [], excelHeaders, (r) => boxRow(r, t, showAge));
+              }}
             />
           </Stack>
           <DataTable
@@ -366,9 +403,6 @@ function WarehouseTables({ sections, filename = "StockFlow", showAge = false, sh
                 <TableCell>
                   <Typography variant="body2" sx={{ fontWeight: 600 }}>
                     {r.product_no}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    {r.product_description || "—"}
                   </Typography>
                 </TableCell>
                 <TableCell align="right">{r.lot_count ?? "—"}</TableCell>
@@ -423,7 +457,7 @@ function GroupedTable({ sections, filename }) {
               name: "Agrupada",
               headers,
               rows: rows.map((row) => [
-                `${row.product_no} ${row.product_description || ""}`.trim(),
+                row.product_no,
                 ...sections.map((section) => row.byWh[section.warehouse]?.boxes ?? 0),
                 ...sections.map((section) => row.byWh[section.warehouse]?.kg ?? 0),
                 row.boxes,
@@ -440,9 +474,6 @@ function GroupedTable({ sections, filename }) {
             <TableCell>
               <Typography variant="body2" sx={{ fontWeight: 600 }}>
                 {row.product_no}
-              </Typography>
-              <Typography variant="caption" color="text.secondary">
-                {row.product_description || "—"}
               </Typography>
             </TableCell>
             {sections.map((section) => (
@@ -786,6 +817,7 @@ function StockApp({ onLogout, user }) {
               sections={d.warehouses}
               filename={`StockFlow_vivo_${d.as_of || "hoy"}`}
               showTotal={selectedWarehouses.length > 1 || Boolean(appliedProduct)}
+              boxesPath={`/stock/live/boxes${liveQs}`}
             />
           </Box>
         );
@@ -812,6 +844,7 @@ function StockApp({ onLogout, user }) {
               filename={`StockFlow_2calidad_${d.as_of || "hoy"}`}
               showAge
               showTotal={selectedWarehouses.length > 1 || Boolean(appliedProduct)}
+              boxesPath={`/stock/live/boxes${liveQs}${sep}review_days=6`}
             />
           </Box>
         );
@@ -862,6 +895,7 @@ function StockApp({ onLogout, user }) {
               sections={d.warehouses}
               filename={`StockFlow_foto_${d.date}`}
               showTotal={selectedWarehouses.length > 1 || Boolean(appliedProduct)}
+              boxesPath={`/snapshots/${selected.id}/boxes${qs}`}
             />
           </Box>
         );
@@ -931,11 +965,13 @@ function StockApp({ onLogout, user }) {
                 sheets={[
                   {
                     name: "Caducidades",
-                    headers: ["Almacén", "Item", "Producto", "Caducidad", "Días", "Estado", "Cajas", "Kg"],
+                    headers: ["Almacén", "Producto", "Nº Lote", "Granja", "Piezas", "Caducidad", "Días", "Estado", "Cajas", "Kg"],
                     rows: d.rows.map((r) => [
                       r.warehouse,
                       r.product_no,
-                      r.product_description,
+                      r.lot_no || "",
+                      r.farm || "",
+                      r.pieces ?? 0,
                       fmtDate(r.expiry_date),
                       r.days_to_expiry,
                       t(r.expiry_status) || r.expiry_status,
@@ -948,12 +984,11 @@ function StockApp({ onLogout, user }) {
             </Stack>
             <Kpis summary={d.summary} />
             <DataTable
-              headers={["Almacén", "Item", "Producto", "Caducidad", "Días", "Estado", "Cajas", "Kg"]}
+              headers={["Almacén", "Producto", "Caducidad", "Días", "Estado", "Cajas", "Kg"]}
               rows={d.rows.map((r, i) => (
                 <TableRow key={i}>
                   <TableCell>{r.warehouse}</TableCell>
                   <TableCell>{r.product_no}</TableCell>
-                  <TableCell>{r.product_description}</TableCell>
                   <TableCell>{fmtDate(r.expiry_date)}</TableCell>
                   <TableCell align="center">{r.days_to_expiry ?? "—"}</TableCell>
                   <TableCell>
@@ -989,12 +1024,11 @@ function StockApp({ onLogout, user }) {
                 sheets={[
                   {
                     name: "Lotes repetidos",
-                    headers: ["Lote (nº caja)", "Almacén", "Producto", "Descripción", "Líneas ILE", "Cajas", "Cajas de más", "Kg"],
+                    headers: ["Lote (nº caja)", "Almacén", "Producto", "Líneas ILE", "Cajas", "Cajas de más", "Kg"],
                     rows: (d.lots || []).map((r) => [
                       r.lot_no,
                       r.warehouse,
                       r.product_no,
-                      r.product_description,
                       r.lines,
                       r.boxes,
                       r.extra_boxes,
@@ -1006,13 +1040,12 @@ function StockApp({ onLogout, user }) {
             </Stack>
             {(d.lots || []).length ? (
               <DataTable
-                headers={["Lote (nº caja)", "Almacén", "Producto", "Descripción", "Líneas ILE", "Cajas", "De más", "Kg"]}
+                headers={["Lote (nº caja)", "Almacén", "Producto", "Líneas ILE", "Cajas", "De más", "Kg"]}
                 rows={(d.lots || []).slice(0, 800).map((r) => (
                   <TableRow key={r.lot_no} sx={{ "& .MuiTableCell-body": { bgcolor: "warning.light" } }}>
                     <TableCell>{r.lot_no}</TableCell>
                     <TableCell>{r.warehouse}</TableCell>
                     <TableCell>{r.product_no}</TableCell>
-                    <TableCell>{r.product_description}</TableCell>
                     <TableCell align="right">{r.lines}</TableCell>
                     <TableCell align="right">{fmt(r.boxes, 0)}</TableCell>
                     <TableCell align="right">{fmt(r.extra_boxes, 0)}</TableCell>
@@ -1096,10 +1129,9 @@ function StockApp({ onLogout, user }) {
                 sheets={[
                   {
                     name: "Comparacion",
-                    headers: ["Producto", "Descripción", "Almacén", "Cajas 05:00", "Kg 05:00", "Cajas vivo", "Kg vivo", "Dif. cajas", "Dif. kg", "%"],
+                    headers: ["Producto", "Almacén", "Cajas 05:00", "Kg 05:00", "Cajas vivo", "Kg vivo", "Dif. cajas", "Dif. kg", "%"],
                     rows: d.rows.map((r) => [
                       r.product_no,
-                      r.product_description,
                       r.warehouse,
                       r.boxes_inicial,
                       r.kg_inicial,
@@ -1115,11 +1147,10 @@ function StockApp({ onLogout, user }) {
             </Stack>
             <Kpis summary={d.live} />
             <DataTable
-              headers={["Producto", "Descripción", "Almacén", "Cajas 05:00", "Kg 05:00", "Cajas vivo", "Kg vivo", "Dif. cajas", "Dif. kg", "%"]}
+              headers={["Producto", "Almacén", "Cajas 05:00", "Kg 05:00", "Cajas vivo", "Kg vivo", "Dif. cajas", "Dif. kg", "%"]}
               rows={d.rows.map((r, i) => (
                 <TableRow key={i}>
                   <TableCell>{r.product_no}</TableCell>
-                  <TableCell>{r.product_description}</TableCell>
                   <TableCell>{r.warehouse}</TableCell>
                   <TableCell align="center">{fmt(r.boxes_inicial, 0)}</TableCell>
                   <TableCell align="center">{fmt(r.kg_inicial)}</TableCell>

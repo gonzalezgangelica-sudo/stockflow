@@ -36,6 +36,8 @@ CREATE TABLE dbo.stock_snapshot_line (
   product_no NVARCHAR(40) NOT NULL,
   product_description NVARCHAR(200) NOT NULL CONSTRAINT DF_line_desc DEFAULT N'',
   lot_no NVARCHAR(50) NOT NULL CONSTRAINT DF_line_lot DEFAULT N'',
+  farm NVARCHAR(40) NOT NULL CONSTRAINT DF_line_farm DEFAULT N'',
+  pieces FLOAT NOT NULL CONSTRAINT DF_line_pieces DEFAULT 0,
   packing_date DATE NULL,
   harvest_date DATE NULL,
   expiry_date DATE NULL,
@@ -45,6 +47,12 @@ CREATE TABLE dbo.stock_snapshot_line (
   kg FLOAT NOT NULL CONSTRAINT DF_line_kg DEFAULT 0,
   CONSTRAINT FK_line_snapshot FOREIGN KEY (snapshot_id) REFERENCES dbo.stock_snapshot(id)
 );
+
+IF COL_LENGTH(N'dbo.stock_snapshot_line', N'farm') IS NULL
+ALTER TABLE dbo.stock_snapshot_line ADD farm NVARCHAR(40) NOT NULL CONSTRAINT DF_line_farm DEFAULT N'';
+
+IF COL_LENGTH(N'dbo.stock_snapshot_line', N'pieces') IS NULL
+ALTER TABLE dbo.stock_snapshot_line ADD pieces FLOAT NOT NULL CONSTRAINT DF_line_pieces DEFAULT 0;
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_line_snap_wh' AND object_id = OBJECT_ID(N'dbo.stock_snapshot_line'))
 CREATE INDEX IX_line_snap_wh ON dbo.stock_snapshot_line (snapshot_id, warehouse, product_no);

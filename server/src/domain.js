@@ -270,6 +270,42 @@ export function splitByWarehouse(rows) {
   });
 }
 
+export function splitBoxesByWarehouse(rows) {
+  const groups = new Map();
+  for (const r of rows) {
+    const w = r.warehouse || "SIN";
+    if (!groups.has(w)) groups.set(w, []);
+    groups.get(w).push(r);
+  }
+  const keys = WAREHOUSE_ORDER.filter((c) => groups.has(c));
+  return keys.map((warehouse) => {
+    const list = groups
+      .get(warehouse)
+      .slice()
+      .sort(
+        (a, b) =>
+          (a.days_to_expiry ?? 9999) - (b.days_to_expiry ?? 9999) ||
+          String(a.product_no).localeCompare(String(b.product_no)) ||
+          String(a.lot_no || "").localeCompare(String(b.lot_no || ""))
+      )
+      .map((r) => ({
+        warehouse: r.warehouse,
+        product_no: r.product_no,
+        lot_no: r.lot_no || "",
+        farm: r.farm || "",
+        pieces: Number(r.pieces || 0),
+        harvest_date: r.harvest_date || null,
+        packing_date: r.packing_date || null,
+        days_since_packing: r.days_since_packing,
+        expiry_date: r.expiry_date || null,
+        boxes: round(r.boxes, 0),
+        kg: round(r.kg),
+        expiry_status: r.expiry_status,
+      }));
+    return { warehouse, rows: list };
+  });
+}
+
 export function todayISO(timeZone = "Europe/Madrid") {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone,
